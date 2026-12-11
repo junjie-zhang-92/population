@@ -1,0 +1,2 @@
+# random_160.sites.txt The file contains two columns: chromosome and physical position.
+vcftools --vcf DK_0911.snps.addid.1052.vcf --positions random_160.sites.txt --recode --out DK_0911.1052.160.${id}
