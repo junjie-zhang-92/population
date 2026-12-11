@@ -20,3 +20,5 @@ The code in the **Pi_hw_fst_td** file completes the assessment of population div
 The code in the **Vcf_missing_rate** file can calculate missingness statistics for samples and SNP sites.
 
 The code in the **Save key snps by IBD and busco** file can perform the joint screening of key SNPs based on BUSCO and IBD. This pipeline has been optimized to select the top 50 SNP sites for subsequent marker development.
+
+The code in the **PopLDdecay** file completes LD filtering plot generated from the VCF file without LD filtering.
