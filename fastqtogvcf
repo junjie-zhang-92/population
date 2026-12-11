@@ -1,0 +1,45 @@
+mkdir 01-raw 02-clean 03-sam  04-bam 05-gatk 06-qualimap  reference
+
+#All the following commands were performed in the 01-raw folder.
+#Build the index of the reference genome.
+bwa index ../reference/DK_0911_v04_p_wxwx.fa
+samtools faidx ../reference/DK_0911_v04_p_wxwx.fa
+~/soft/gatk-4.2.6.1/gatk CreateSequenceDictionary -R DK_0911_v04_p_wxwx.fa
+
+
+ls *gz |cut -d"_" -f 1|sort -u|while read id
+	do
+trimmomatic PE -threads 48 -phred33 \
+../01-raw/${id}_1.fastq.gz ../01-raw/${id}_2.fastq.gz \
+../02-clean/${id}_1_paired.fastq.gz \
+../02-clean/${id}_1_unpaired.fastq.gz \
+../02-clean/${id}_2_paired.fastq.gz \
+../02-clean/${id}_2_unpaired.fastq.gz \
+ILLUMINACLIP:/public/home/wangq/miniconda3/share/trimmomatic-0.39-2/adapters/TruSeq3-PE-2.fa:2:30:10 LEADING:10 TRAILING:10 SLIDINGWINDOW:4:15 MINLEN:50
+
+bwa mem -t 48 -M -R "@RG\tID:$id\tSM:$id\tPL:ILLUMINA" \
+../reference/DK_0911_v04_p_wxwx.fa \
+../02-clean/${id}_1_paired.fastq.gz \
+../02-clean/${id}_2_paired.fastq.gz \
+>../03-sam/${id}.sam
+
+#rm ../02-clean/${id}_1_paired.fastq.gz ../02-clean/${id}_1_unpaired.fastq.gz ../02-clean/${id}_2_paired.fastq.gz ../02-clean/${id}_2_unpaired.fastq.gz
+samtools view -@ 48 -ubhSt ../reference/DK_0911_v04_p_wxwx.fa.fai ../03-sam/${id}.sam > ../04-bam/${id}.bam
+picard CleanSam INPUT=../04-bam/${id}.bam OUTPUT=../04-bam/${id}.clean.bam VALIDATION_STRINGENCY=SILENT
+picard FixMateInformation INPUT=../04-bam/${id}.clean.bam OUTPUT=../04-bam/${id}.clean.fix.bam VALIDATION_STRINGENCY=SILENT
+picard SortSam INPUT=../04-bam/${id}.clean.fix.bam OUTPUT=../04-bam/${id}.clean.fix.sorted.bam SORT_ORDER=coordinate VALIDATION_STRINGENCY=LENIENT
+picard MarkDuplicates INPUT=../04-bam/${id}.clean.fix.sorted.bam OUTPUT=../04-bam/${id}.final.bam VALIDATION_STRINGENCY=LENIENT REMOVE_DUPLICATES=TRUE METRICS_FILE=../04-bam/DUP_METRICS.${id}.OUT MAX_FILE_HANDLES_FOR_READ_ENDS_MAP=800
+samtools index ../04-bam/${id}.final.bam
+#qualimap bamqc --java-mem-size=32G -bam ../04-bam/${id}.final.bam -gff ../reference/GCF_000303195.2_FP7_genomic.gff -outdir ../06-qualimap/ -outfile ${id} -outformat PDF
+rm ../03-sam/${id}.sam ../04-bam/${id}.bam ../04-bam/${id}.clean.bam ../04-bam/${id}.clean.fix.bam ../04-bam/${id}.clean.fix.sorted.bam 
+ls *gz |cut -d"_" -f 1|sort -u|while read id
+	do
+~/soft/gatk-4.2.6.1/gatk --java-options "-Xmx96g" HaplotypeCaller -ploidy 2 -R ../reference/DK_0911_v04_p_wxwx.fa -I ../04-bam/${id}.final.bam -O ../05-gatk/${id}.snps.indels.vcf.gz
+vcftools --min-alleles 2 --max-alleles 2 --minQ 1000 --recode --recode-INFO-all --gzvcf ../05-gatk/${id}.snps.indels.vcf.gz --out ../05-gatk/${id}.gold.snps.Indels
+~/soft/gatk-4.2.6.1/gatk --java-options "-Xmx96g" IndexFeatureFile -I ../05-gatk/${id}.gold.snps.Indels.recode.vcf
+~/soft/gatk-4.2.6.1/gatk --java-options "-Xmx96g" BaseRecalibrator -R ../reference/DK_0911_v04_p_wxwx.fa -I ../04-bam/${id}.final.bam --known-sites ../05-gatk/${id}.gold.snps.Indels.recode.vcf -O ../05-gatk/${id}.recal_data.table
+~/soft/gatk-4.2.6.1/gatk --java-options "-Xmx96g" ApplyBQSR -R ../reference/DK_0911_v04_p_wxwx.fa -I ../04-bam/${id}.final.bam --bqsr-recal-file ../05-gatk/${id}.recal_data.table -O ../05-gatk/${id}.recal.bam
+~/soft/gatk-4.2.6.1/gatk --java-options "-Xmx96g" ValidateSamFile -I ../05-gatk/${id}.recal.bam >> ../05-gatk/test.bam.txt
+~/soft/gatk-4.2.6.1/gatk --java-options "-Xmx96g" HaplotypeCaller -ploidy 2 -R ../reference/DK_0911_v04_p_wxwx.fa --emit-ref-confidence GVCF -I ../05-gatk/${id}.recal.bam -O ../05-gatk/${id}.snps.indels.gvcf.gz
+rm ../05-gatk/${id}.snps.indels.vcf.gz ../05-gatk/${id}.snps.indels.vcf.gz.tbi ../05-gatk/${id}.gold.snps.Indels.recode.vcf ../05-gatk/${id}.gold.snps.Indels.recode.vcf.idx ../05-gatk/${id}.recal_data.table ../05-gatk/${id}.recal.bam ../05-gatk/${id}.recal.bai
+	done
