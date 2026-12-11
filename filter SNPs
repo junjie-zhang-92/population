@@ -1,0 +1,34 @@
+# Combine the gVCF files and filter for SNP sites.
+# Add the content in the quotation marks (“ ”) to the file 123.txt.
+# "~/soft/gatk-4.2.6.1/gatk CombineGVCFs -O ../gatk/DK_0911.combined.snps.indels.gvcf.gz -R ../reference/DK_0911_v04_p_wxwx.fa \"
+vim 123.txt 
+# Add all the gVCF files of the samples to be combined.
+ls *.gz | while read id; do echo "-V $id" '\' >> 456.txt; done
+cat 123.txt 456.txt > combined.sh
+rm 123.txt 456.txt
+
+# Edit the file combined.sh.
+vim combined.sh 
+# Add the following content to the file combined.sh 
+
+# Remove the missing SNP sites.
+~/soft/gatk-4.2.6.1/gatk GenotypeGVCFs -O DK_0911.genotype.snps.indels.vcf -R ../reference/DK_0911_v04_p_wxwx.fa -V DK_0911.combined.snps.indels.gvcf.gz
+# Hard filtering
+~/soft/gatk-4.2.6.1/gatk VariantFiltration \
+    -R ../reference/DK_0911_v04_p_wxwx.fa \
+    -V DK_0911.1060.vcf \
+    -O DK_0911.snp.filtered.vcf \
+    --filter-name "snp_filter" \
+    --filter-expression "QD < 2.0 || FS > 60.0 || MQ < 40.0 || MQRankSum < -12.5 || ReadPosRankSum < -8.0 || SOR > 3.0"
+~/soft/gatk-4.2.6.1/gatk SelectVariants -V DK_0911.snp.filtered.vcf  -O DK_0911.snp.filtered.pass.vcf --exclude-filtered true
+# Soft filtering
+vcftools --vcf ../gatk/DK_0911.snp.filtered.pass.vcf --recode --recode-INFO-all --min-alleles 2 --max-alleles 2 --minQ 1000 --min-meanDP 20 --max-missing 0.75 --mac 3 --maf 0.05 --out ../gatk/DK_0911.filtered.genotype.snps.indels
+vcftools --vcf ../gatk/DK_0911.filtered.genotype.snps.indels.recode.vcf --recode --recode-INFO-all --remove-indels --out ../gatk/DK_0911.snps.only
+vcftools --vcf ../gatk/DK_0911.filtered.genotype.snps.indels.recode.vcf --keep-only-indels  --recode --recode-INFO-all --out ../gatk/DK_0911.Indels.only
+# Adding IDs to the VCF is required for LD filtering.
+perl ~/soft/vcf_add.pl DK_0911.snps.only.recode.vcf DK_0911.snps.addid.vcf
+# Perform LD filtering and extract the filtered SNP sites (with a window size of 5 SNPs, without using kb units).
+plink --vcf DK_0911.snps.addid.vcf --indep-pairwise 50 1 0.2  --out DK_0911.filterLD --allow-extra-chr --autosome-num 17 --double-id
+plink --vcf DK_0911.snps.addid.vcf --make-bed --extract DK_0911.filterLD.prune.in --out DK_0911.filterLD --autosome-num 17 --allow-extra-chr --double-id
+awk '{print $1"\t"$4}' DK_0911.filterLD.bim > DK_0911.LD.filter.txt
+
