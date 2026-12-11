@@ -1,0 +1,118 @@
+# The step 1
+# Calculate the number of SNPs on each chromosome. 
+# This step is a prerequisite for Beagle imputation, because Beagle will report an error if a chromosome contains only one SNP site. 
+# Therefore, chromosomes with only one SNP site must be removed. 
+bcftools view -h Fpg230.LD.filter.recode.vcf > Fpg230.head.vcf
+bcftools view -H Fpg230.LD.filter.recode.vcf | \
+  awk '{ok=1; for(i=10;i<=NF;i++){split($i,a,":"); if(a[1] !~ /[\/|]/) ok=0}
+        if(ok) print}' >> Fpg230.head.vcf
+# Chromosomes with only one SNP site must be removed.
+# Phase 1: List chromosomes with ≥ 2 SNPs.
+awk '!/^#/{print $1}' Fpg230.head.vcf | sort | uniq -c \
+  | awk '$1>1{print $2}' > /tmp/keep_chrs.txt
+# Phase 2: Filter the VCF, retaining the entire header and only the data rows that match the target chromosomes.
+awk -v kf="/tmp/keep_chrs.txt" '
+    BEGIN {
+        while ((getline line < kf) > 0) keep[line] = 1
+        close(kf)
+    }
+    /^#/  { print; next }
+    keep[$1] { print }
+' Fpg230.head.vcf > Fpg230.head.filtered.vcf
+
+# The Step 2
+# Beagle phasing. Note that the chromosome lengths in the phased VCF file are missing from the header and must be added before subsequent analysis can be performed.
+java -jar -Xmx96g ~/soft/beagle.22Jul22.46e.jar gt=Fpg230.head.filtered.vcf out=Fpg230.phased
+gunzip Fpg230.phased.vcf.gz
+# Replace the header of the phased VCF file.
+grep -v "#" Fpg230.phased.vcf > Fpg230.miss.head.vcf
+bcftools view -h Fpg230.LD.filter.recode.vcf > Fpg230.head.vcf
+cat Fpg230.head.vcf  Fpg230.miss.head.vcf > Fpg230.phased.vcf
+# Compress the file and build an index.
+bgzip -c Fpg230.phased.vcf > Fpg230.phased.vcf.gz
+tabix -p vcf Fpg230.phased.vcf.gz
+
+# Beagle phasing.
+java -jar -Xmx96g ~/soft/beagle.22Jul22.46e.jar gt=DK_0911.phased.vcf out=et28a.50cm map=et28a.50cm.map
+java -jar -Xmx96g ~/soft/beagle.22Jul22.46e.jar gt=et28a.genotype.snps.indels.60.30chr.vcf out=et28a.100cm map=et28a.100cm.map
+# Refined-IBD can directly use the map parameter, so there is no need to use the map parameter in Beagle.
+java -Xmx96g -jar ~/soft/refined-ibd.17Jan20.102.jar gt=DK_0911.phased.vcf.gz out=DK_0911.phased
+
+
+# The step 3
+# Assign IDs to the SNP sites and perform LD filtering on the SNP file. If this step has already been completed, it can be skipped.
+perl ~/soft/vcf_add.pl et28a.snps.only.recode.vcf et28a.snps.only.addid.vcf
+ls *.addid.vcf |while read id
+do
+plink --vcf ${id} --indep-pairwise 50 1 0.2 --out ${id}.filterLD --allow-extra-chr --autosome-num 94
+plink --vcf ${id} --make-bed --extract ${id}.filterLD.prune.in --out ${id}.prune  --allow-extra-chr --double-id --autosome-num 94
+awk -F "\t"  '{print $1"\t"$4}' ${id}.prune.bim > ${id}.filter.LD.txt
+bcftools view -T ${id}.filter.LD.txt ${id}  -o ${id}.snps.ld.vcf
+done
+
+# The step 4
+# Assess the reference genome using BUSCO and select the housekeeping genes from completely assembled BUSCOs (this can be done using Excel).
+nohup busco -i GCA_905067625.1_Bgt.genome.fna -l /public/home/wangq/busco/busco/leotiomycetes_odb10 -o bgt.busco -m genome --offline -f --cpu 32 &
+
+# The step 5
+# Perform SNP mining based on BUSCO genes.
+bedtools intersect -a DK_0911.phased.vcf -b busco.1512.bed -wa -wb > DK_0911.busco.snp.txt
+awk '{print $1"\t"$2}' DK_0911.busco.snp.txt > DK_0911.busco.snp.2.txt
+bcftools view -T DK_0911.busco.snp.2.txt DK_0911.phased.vcf -o DK_0911.busco.snp.vcf
+bedtools intersect -a 39.bed -b DK_0911.busco.snp.vcf -wa -wb > DK_0911.busco.39.vcf
+
+# The step 6
+# Perform SNP mining and count the occurrences of IBD segments (this can be done using Excel).
+# To remove duplicate rows in Excel such as "AB" and "BA", use the formula =IF(A2>B2, A2&B2, B2&A2).
+gunzip DK_0911.phased.100cm.ibd.gz
+awk '{print $5"\t"$6"\t"$7"\t"$1"\t"$3}' DK_0911.phased.100cm.ibd > DK_0911.phased.ibd.bed
+# Match the sample information with geographic information. Two columns of geographic information were added to the original five columns, resulting in a total of seven columns.
+awk 'BEGIN{OFS="\t"} NR==FNR{map[$1]=$2; next}{print $0, (map[$4]?map[$4]:"NA"), (map[$5]?map[$5]:"NA")}' \
+     223.pop.bed DK_0911.phased.ibd.bed > DK_0911.phased.ibd.withPop.bed
+# Remove the outgroup samples.
+grep -v Outgroup DK_0911.phased.ibd.withPop.bed > DK_0911.phased.ibd.withPop.miss.outgroup.bed
+# Select SNP sites based on each IBD segment.
+bedtools intersect -a DK_0911.phased.ibd.withPop.miss.outgroup.bed -b DK_0911.busco.snp.vcf -wa -wb > DK_0911.busco.ibd.snp.txt
+# Retain only the IBD sites from different regions.
+awk '$6 != $7' DK_0911.busco.ibd.snp.txt > DK_0911.busco.ibd.snp.diffPop.txt
+# Remove duplicate SNP sites within the same region.
+awk 'NR>1 && !seen[$6,$7,$8,$9]++' DK_0911.busco.ibd.snp.diffPop.txt > DK_0911.busco.ibd.snp.uniq.6to9.txt
+awk 'NR>1 && !seen[$6,$7]++' DK_0911.busco.ibd.snp.diffPop.txt > DK_0911.busco.ibd.snp.uniq.6to9.txt
+# Count the occurrence frequency of each SNP site.
+awk 'NR>1{c[$10]++} END{for(k in c) print c[k]"\t"k}'  DK_0911.busco.ibd.snp.uniq.6to9.txt | sort -k1,1nr > col10.counts.txt
+# Summarize the counts of occurrences for each SNP site.
+awk 'NR>1{c[$4]++} END{for(k in c) print c[k]}' snp.distinct_region_count.txt | sort -n | uniq -c > col10.2.counts.txt
+
+awk '
+    BEGIN { OFS = "\t" }
+    {
+        snp  = $10
+        chr[snp] = $8
+        pos[snp] = $9
+        if (!seen[snp, $6]++) {
+            cnt[snp]++
+            reg[snp] = (reg[snp] == "" ? $6 : reg[snp] "|" $6)
+        }
+        if (!seen[snp, $7]++) {
+            cnt[snp]++
+            reg[snp] = (reg[snp] == "" ? $7 : reg[snp] "|" $7)
+        }
+    }
+    END {
+        for (s in cnt)
+            print chr[s], pos[s], s, cnt[s], reg[s]
+    }
+' DK_0911.busco.ibd.snp.uniq.6to9.txt \
+| sort -k4,4nr -k1,1 -k2,2n \
+> snp.distinct_region_count.txt
+
+
+
+# The step 7
+bedtools intersect -a et28a.snps.only.addid.vcf -b 36.gene.bed  -wa -wb > 36.gene.vcf
+less 36.gene.vcf |wc -l
+awk '{print $1"\t"$2}' 36.gene.vcf > 103.snp.txt
+bcftools view -T 103.snp.txt et28a.snps.only.addid.vcf -o et28a.103.snp.vcf
+rm et28a.60.* cons.filter.out nei.filter.* nohup.out
+
+bedtools intersect -a 39.bed -b DK_0911.busco.snp.vcf -wa -wb > DK_0911.busco.39.vcf
