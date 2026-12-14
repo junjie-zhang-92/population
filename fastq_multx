@@ -1,3 +1,6 @@
+# The 111.txt file contains a single column of sequencing sample IDs.
+# The barcode.txt file contains two columns: the first column is the demultiplexed sample ID, and the second column contains the forward and reverse adapters (e.g.,GAACAAW12.309 GAAAACCG-CAAAGAGT).
+# It is recommended that single-end adapter sequences be at least 6 bases in length. If shorter than 6 bases, they should be padded with bases from the 5' end of the primer sequence.
 cat 111.txt |while read id
 do
 mkdir ${id}_fastq_multx_output-1
@@ -14,37 +17,9 @@ sh ${id}_command.combine.R1.list
 sh ${id}_command.combine.R2.list
 done
 
-ls *.gz |while read id
-do
-echo $id |cut -d "_" -f 2 |while read i
-do
-mv $id ${i}_2.fq.gz
-done
-done
-
-
-#et28a分数据
-less 111.txt |while read aa
-do
-less bb.txt |while read bb
-do
-less 1/${bb}.txt |while read cc
-do
-cat ${aa}_fastq_multx_output/${cc}.R1.fastq >> et28a/${aa}${bb}_1.fastq
-cat ${aa}_fastq_multx_output/${cc}.R2.fastq >> et28a/${aa}${bb}_2.fastq
-done
-done
-done
-
-
-less 111.txt |while read aa
-do
-less bb.txt |while read bb
-do
-echo ${aa}${bb} >> 252.txt
-done
-done
-
+# Merge the sequencing files of the same sample with different adapters.
+# The 256.barcode.txt file contains a single column of the forward and reverse adapters (e.g.,GAACAA）.
+# In "GAACAA", the first three bases represent the barcode sequence for the forward primer, while the last three bases represent the barcode sequence for the reverse primer.
 for aa in {1..14}
 do
 less 256.barcode.txt |while read bb
@@ -53,3 +28,9 @@ cat ${aa}_fastq_multx_output/${bb}W*.R1.fastq >>  pst-all/${aa}${bb}_1.fastq
 cat ${aa}_fastq_multx_output/${bb}W*.R2.fastq >>  pst-all/${aa}${bb}_2.fastq
 done
 done
+
+
+
+
+
+
